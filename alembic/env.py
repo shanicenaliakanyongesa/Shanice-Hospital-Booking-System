@@ -9,7 +9,10 @@ from app import models  # noqa: F401
 
 config = context.config
 settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
+migration_url = settings.neon_migration_database_url or settings.database_url
+if migration_url.startswith("postgresql://"):
+    migration_url = "postgresql+psycopg://" + migration_url[len("postgresql://"):]
+config.set_main_option("sqlalchemy.url", migration_url.replace("%", "%%"))
 
 if config.config_file_name:
     fileConfig(config.config_file_name)
@@ -19,7 +22,7 @@ target_metadata = db_base.Base.metadata
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=settings.database_url,
+        url=migration_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
