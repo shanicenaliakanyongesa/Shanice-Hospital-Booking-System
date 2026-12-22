@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy import event
 
 from app.core.timezone import UTC
 from app.models.doctor import Doctor
@@ -54,7 +55,7 @@ def test_ready_endpoint(client):
     assert response.status_code in (200, 503)
 
 
-def test_naive_timestamp_is_normalized(client, db):
+def test_naive_timestamp_is_rejected(client, db):
     doctor, patient = seed_doctor(db)
     response = client.post("/appointments", json={
         "patient_id": str(patient.id),
@@ -359,3 +360,79 @@ def test_exactly_one_hour_boundary_is_accepted(monkeypatch):
     monkeypatch.setattr(service, "utc_now", lambda: fixed_now)
     start, end = service.validate_slot_start(target)
     assert end - start == timedelta(minutes=30)
+
+
+def test_redoc_and_openapi_metadata(client):
+    assert client.get("/redoc").status_code == 200
+    document = client.get("/openapi.json").json()
+    assert document["info"]["title"] == "Savannah Clinic Appointment Booking API"
+    assert document["info"]["version"] == "1.0.0"
+    assert {tag["name"] for tag in document["tags"]} == {
+        "Health",
+        "Doctors and Availability",
+        "Appointments",
+        "Patients",
+    }
+    assert "/appointments" in document["paths"]
+    assert "/patients/{patient_id}/appointments" in document["paths"]
+
+
+def test_availability_uses_bounded_database_queries(client, db, test_engine):
+    doctor, _ = seed_doctor(db)
+    day = future_monday().date()
+    statements = []
+
+    def count_statement(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", count_statement)
+    try:
+        response = client.get(
+            f"/doctors/{doctor.id}/availability",
+            params={"date": day.isoformat()},
+        )
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_statement)
+
+    assert response.status_code == 200
+    assert len(statements) <= 3
+
+
+def test_patient_appointments_support_pagination_and_doctor_join(client, db, test_engine):
+    doctor, patient = seed_doctor(db)
+    first = future_monday()
+    db.add_all([
+        __import__("app.models.appointment", fromlist=["Appointment"]).Appointment(
+            patient_id=patient.id,
+            doctor_id=doctor.id,
+            start_time=(first + timedelta(minutes=30)).astimezone(UTC),
+            end_time=(first + timedelta(minutes=60)).astimezone(UTC),
+            status="active",
+        ),
+        __import__("app.models.appointment", fromlist=["Appointment"]).Appointment(
+            patient_id=patient.id,
+            doctor_id=doctor.id,
+            start_time=first.astimezone(UTC),
+            end_time=(first + timedelta(minutes=30)).astimezone(UTC),
+            status="active",
+        ),
+    ])
+    db.commit()
+    statements = []
+
+    def count_statement(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(test_engine, "before_cursor_execute", count_statement)
+    try:
+        response = client.get(
+            f"/patients/{patient.id}/appointments",
+            params={"limit": 1, "offset": 0},
+        )
+    finally:
+        event.remove(test_engine, "before_cursor_execute", count_statement)
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["doctor"]["id"] == str(doctor.id)
+    assert len(statements) <= 2

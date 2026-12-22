@@ -3,7 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.timezone import CLINIC_TIMEZONE, UTC, APPOINTMENT_DURATION, utc_now
 from app.models.appointment import Appointment
@@ -20,9 +20,10 @@ def validate_slot_start(value: datetime) -> tuple[datetime, datetime]:
     local_value = utc_value.astimezone(CLINIC_TIMEZONE)
     if local_value.minute not in (0, 30) or local_value.second or local_value.microsecond:
         raise ApiError(422, "invalid_slot_alignment", "Appointment start must align to :00 or :30")
-    if utc_value < utc_now():
+    now = utc_now()
+    if utc_value < now:
         raise ApiError(422, "past_appointment", "Appointment cannot be in the past")
-    if utc_value < utc_now() + timedelta(hours=1):
+    if utc_value < now + timedelta(hours=1):
         raise ApiError(422, "too_soon", "Appointment must be at least one hour ahead")
     return utc_value, utc_value + APPOINTMENT_DURATION
 
@@ -81,12 +82,11 @@ def create_appointment(db: Session, patient_id: UUID, doctor_id: UUID, start_tim
     )
     db.add(appointment)
     try:
-        with db.begin_nested():
-            db.flush()
+        db.flush()
+        db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise ApiError(409, "appointment_conflict", "The appointment slot conflicts with an existing booking") from exc
-    db.commit()
     db.refresh(appointment)
     return appointment
 
@@ -105,19 +105,35 @@ def get_availability(db: Session, doctor_id: UUID, day: date) -> list[tuple[date
         )
     ).all()
 
+    day_start = datetime.combine(day, time.min, tzinfo=CLINIC_TIMEZONE).astimezone(UTC)
+    day_end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=CLINIC_TIMEZONE).astimezone(UTC)
+    active_appointments = db.scalars(
+        select(Appointment).where(
+            Appointment.doctor_id == doctor_id,
+            Appointment.status == "active",
+            Appointment.start_time < day_end,
+            Appointment.end_time > day_start,
+        )
+    ).all()
+
     slots: list[tuple[datetime, datetime]] = []
-    cutoff = utc_now() + timedelta(hours=1)
+    now = utc_now()
+    cutoff = now + timedelta(hours=1)
     for period in periods:
         local_start = datetime.combine(day, period.start_time, tzinfo=CLINIC_TIMEZONE)
         period_end = datetime.combine(day, period.end_time, tzinfo=CLINIC_TIMEZONE)
         cursor = local_start.astimezone(UTC)
-        while cursor + APPOINTMENT_DURATION <= period_end.astimezone(UTC):
+        utc_period_end = period_end.astimezone(UTC)
+        while cursor + APPOINTMENT_DURATION <= utc_period_end:
             end = cursor + APPOINTMENT_DURATION
-            if cursor >= utc_now() and cursor >= cutoff:
-                if not find_active_conflict(db, doctor_id, cursor, end):
+            if cursor >= now and cursor >= cutoff:
+                if not any(
+                    appointment.start_time < end and appointment.end_time > cursor
+                    for appointment in active_appointments
+                ):
                     slots.append((cursor, end))
             cursor = end
-    return slots
+    return sorted(slots, key=lambda slot: slot[0])
 
 
 def cancel_appointment(db: Session, appointment_id: UUID, reason: str) -> Appointment:
@@ -166,16 +182,24 @@ def reschedule_appointment(db: Session, appointment_id: UUID, new_start_time: da
         raise ApiError(409, "appointment_conflict", "The replacement slot conflicts with an existing booking") from exc
 
 
-def get_patient_appointments(db: Session, patient_id: UUID) -> list[Appointment]:
+def get_patient_appointments(
+    db: Session,
+    patient_id: UUID,
+    limit: int = 100,
+    offset: int = 0,
+) -> list[Appointment]:
     patient = db.get(Patient, patient_id)
     if patient is None:
         raise ApiError(404, "patient_not_found", "Patient not found")
     return list(db.scalars(
         select(Appointment)
+        .options(joinedload(Appointment.doctor))
         .where(
             Appointment.patient_id == patient_id,
             Appointment.status == "active",
             Appointment.start_time >= utc_now(),
         )
         .order_by(Appointment.start_time.asc())
+        .limit(limit)
+        .offset(offset)
     ).all())

@@ -47,6 +47,24 @@
 - Use Alembic for schema changes.
 - Do not generate application tables or migrations until implementation approval.
 
+## API and Query Conventions
+
+- Keep FastAPI route functions thin and place business rules in services.
+- Document endpoint summaries, descriptions, parameters, examples, success responses,
+  and only the 404/409/422 errors that the implementation can return.
+- Normalize application and request-validation failures to
+  `{"detail": "Human-readable message", "code": "stable_error_code"}`.
+- Do not store generated 30-minute availability slots.
+- Availability reads doctor periods and active intervals in a small bounded number of
+  queries, then filters candidates in memory.
+- Use `joinedload` for doctor summaries returned with patient appointments.
+- Preserve patient appointment ascending order and exclude cancelled and past rows.
+- Pagination is optional and must preserve existing list responses:
+  default limit `100`, maximum `500`, default offset `0`.
+- Use conservative Neon pool settings, `pool_pre_ping`, short transactions, and explicit
+  rollback for failed sessions.
+- Do not log SQL text, credentials, patient personal data, or authorization secrets.
+
 ## Error Handling
 
 - Use FastAPI `HTTPException` or documented application exceptions mapped centrally.
