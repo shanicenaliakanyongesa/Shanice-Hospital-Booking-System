@@ -1,74 +1,45 @@
-# AI Usage Reflection
+# AI Usage Reflection – Savannah Clinic Booking System
 
-## 1. How I used AI across the project
+## 1. How I Used AI
 
-I used GitHub Copilot inside VS Code and ChatGPT throughout the Savannah Clinic
-assessment.
+I used GitHub Copilot in VS Code and ChatGPT throughout the project to assist with:
 
-- **System design:** I used AI to review requirements, identify architecture layers,
-  examine PostgreSQL constraints, and compare scheduling and concurrency approaches.
-- **Implementation:** Copilot generated and inspected Python, FastAPI, Pydantic,
-  SQLAlchemy, Alembic, and test code. I reviewed generated code against the project
-  requirements and existing modules.
-- **Testing:** I used AI to identify missing edge cases and improve test coverage,
-  including timezone boundaries, overlaps, rescheduling rollback, and concurrent
-  booking behavior.
-- **Documentation and deployment preparation:** I used AI to organize technical
-  documentation and verify environment, Render, Neon, migrations, and GitHub Actions
-  configuration.
+- **System design:** Understanding requirements, planning the architecture and evaluating database and scheduling approaches.
+- **Development:** Writing and reviewing Python, FastAPI, SQLAlchemy, Pydantic and database migration code.
+- **Testing:** Identifying missing test cases, particularly appointment overlaps, timezone handling, rescheduling and simultaneous bookings.
+- **Documentation and deployment:** Reviewing technical documentation, environment configuration, Neon, Render and GitHub Actions.
 
-AI-assisted changes were not accepted solely because they were generated. I reviewed
-the source, ran tests, and verified database behavior where possible.
+I reviewed AI-generated suggestions before accepting them and used testing and code inspection to verify the results.
 
-I do not have a retained transcript of the exact prompt that prompted the availability
-optimization, so this reflection does not claim a verbatim prompt or an interaction
-that cannot be supported by project records.
+## 2. How AI Improved My Work
 
-## 2. Example where AI improved the work
+AI helped me identify an opportunity to improve the doctor's availability endpoint.
 
-AI review identified that availability could be inefficient if one database conflict
-query was executed for every generated 30-minute slot. It suggested loading the
-doctor's periods and active appointment intervals first, then evaluating candidate
-slots in memory. I accepted this direction because it reduces repeated database calls
-and keeps the booking decision rules consistent. The implementation and query-bound
-tests were reviewed locally.
+Instead of querying the database separately for every 30-minute appointment slot, I used an approach that retrieves existing appointments once and checks potential time slots in application memory. This reduces repeated database queries.
 
-AI review also helped identify the need to separate the restricted `clinic_app`
-runtime role from the privileged migration role. I corrected the environment
-configuration to use a Neon pooled runtime connection and a direct migration
-connection.
+AI also helped me identify the importance of separating the restricted application database account from the database migration account.
 
-## 3. Example where AI output was wrong or incomplete
+## 3. Where AI Was Wrong or Incomplete
 
-One AI-assisted review initially treated all availability and booking checks as
-sufficient when represented in application code, without emphasizing the need for
-final PostgreSQL concurrency constraints. This would have been incomplete for a
-double-booking implementation. I caught this through database and requirements
-review and retained the partial unique index and GiST exclusion constraint as final
-database safeguards.
+One AI suggestion focused too much on checking appointment availability in application code without sufficiently addressing simultaneous booking requests.
 
-Another documentation pass needed correction because it summarized test and
-deployment results as if they had all been re-verified. I corrected the text to
-distinguish locally verified results from historical reports and to avoid claiming
-live endpoint verification where none was performed.
+I recognized that two patients could attempt to book the same doctor at the same time. I retained PostgreSQL database safeguards, including unique indexes and GiST exclusion constraints, to prevent conflicting active appointments.
 
-## 4. Decisions I made without AI
+I also corrected AI-assisted documentation where testing or deployment results were described as verified without sufficient evidence.
 
-**I chose to retain PostgreSQL rather than migrate to MongoDB.** PostgreSQL was
-already part of the assessment stack and supported exact transaction, partial-index,
-and GiST exclusion features required to protect active appointments. I trusted this
-choice because the data has stable relationships and concurrency integrity is a
-primary requirement.
+## 4. Decisions I Made Independently
 
-**I maintained a zero-cost hosting strategy.** I selected Render Free and Neon Free
-hosting because the assessment did not authorize paid services. I also chose to keep
-GitHub Actions free by using its hosted runner and isolated test PostgreSQL service.
-I considered cold starts and idle database wake-up behavior as known free-tier
-limitations rather than hiding them.
+I made several important decisions based on the assessment requirements:
 
-## Approval boundary
+- **PostgreSQL:** I retained PostgreSQL because its transactions and database constraints provide strong protection against duplicate and overlapping appointments.
+- **Scheduling:** I chose to calculate availability dynamically rather than storing every possible 30-minute slot.
+- **Hosting:** I selected Render Free and Neon Free to keep the project within a zero-cost hosting budget.
+- **Testing:** I ensured that booking, cancellation, rescheduling and concurrency scenarios were covered by automated tests.
 
-AI suggestions are proposals until I review and approve them. I use tests,
-database constraints, source inspection, and security review to catch incorrect or
-overconfident output. No credentials or database modifications were accepted
-without verification.
+## 5. Lessons Learned
+
+AI helped me work faster, explore different solutions and identify potential problems. However, I learned that generated code and recommendations still require independent review and testing.
+
+My responsibility was to understand the requirements, evaluate suggestions, correct mistakes and ensure the final implementation worked as expected.
+
+**I used AI as a development assistant, but I remained responsible for the technical decisions, code quality, testing and final solution.**
